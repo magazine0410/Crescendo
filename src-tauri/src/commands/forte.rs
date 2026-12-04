@@ -77,7 +77,7 @@ fn executables() -> Vec<PathBuf> {
     }
     paths.push(PathBuf::from("forte"));
     if cfg!(debug_assertions) {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Forte/target");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Forte/Forte/target");
         paths.push(root.join("debug/forte"));
         paths.push(root.join("release/forte"));
     }
