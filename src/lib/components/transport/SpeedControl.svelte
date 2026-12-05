@@ -1,6 +1,7 @@
 <script lang="ts">
   import { player } from "$lib/stores/player.svelte";
   import { RATE_MAX, RATE_MIN } from "$lib/api";
+  import { wheelStepper } from "$lib/wheelSteps";
   import SpriteButton from "../common/SpriteButton.svelte";
 
   let open = $state(false);
@@ -24,6 +25,28 @@
     if (Number.isFinite(value)) void player.setRate(value);
   }
 
+  // Value shown above the icon while scrolling; hidden ~1 s after the last wheel step.
+  let wheelTip = $state(false);
+  let wheelTipTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Each step is 0.05×, the slider's step. Rounding keeps repeated steps on
+  // exact hundredths, so scrolling back lands on exactly 1.
+  const wheelSteps = wheelStepper();
+
+  function onWheel(e: WheelEvent) {
+    e.preventDefault();
+    const steps = wheelSteps(e);
+    if (steps === 0) return;
+    void player.setRate(Math.round((player.rate + steps * 0.05) * 100) / 100);
+    // The open popover already shows the number.
+    if (open) return;
+    wheelTip = true;
+    clearTimeout(wheelTipTimer);
+    wheelTipTimer = setTimeout(() => (wheelTip = false), 1000);
+  }
+
+  $effect(() => () => clearTimeout(wheelTipTimer));
+
   function onWindowPointerDown(e: PointerEvent) {
     if (open && popEl && !popEl.contains(e.target as Node)) open = false;
   }
@@ -38,9 +61,10 @@
     title={`Speed: ${label}`}
     {overlay}
     onclick={() => (open = !open)}
+    onwheel={onWheel}
   />
   {#if open}
-    <div class="popover">
+    <div class="popover" onwheel={onWheel}>
       <input
         class="slider"
         type="range"
@@ -68,6 +92,9 @@
         </button>
       </div>
     </div>
+  {/if}
+  {#if wheelTip && !open}
+    <div class="wheel-tip">{label}</div>
   {/if}
 </div>
 
@@ -128,5 +155,19 @@
   .reset:disabled {
     color: var(--txt-faded);
     cursor: default;
+  }
+  .wheel-tip {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--bg-popup);
+    border: 1px solid var(--popup-border);
+    color: var(--txt-full);
+    font-size: 11px;
+    padding: 2px 6px;
+    pointer-events: none;
+    white-space: nowrap;
+    z-index: 100;
   }
 </style>
