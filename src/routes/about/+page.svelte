@@ -14,6 +14,7 @@
   let updateState = $state<"idle" | "checking" | "installing" | "installed">("idle");
   let updateError = $state("");
   let installedResult = $state<UpdateInstallResult | null>(null);
+  let restarting = $state(false);
 
   onMount(() => {
     call<AboutInfo>("about_info")
@@ -47,6 +48,17 @@
     } catch (error) {
       updateError = String(error);
       updateState = "idle";
+    }
+  }
+
+  async function restartApp() {
+    restarting = true;
+    updateError = "";
+    try {
+      await call("update_restart");
+    } catch (error) {
+      updateError = String(error);
+      restarting = false;
     }
   }
 
@@ -121,8 +133,15 @@
       </div>
     {:else if updateState === "installed" && installedResult}
       <div class="update-card success">
-        <strong>Crescendo {installedResult.version} was installed.</strong>
-        <p>Restart Crescendo to use the new version.</p>
+        <div class="update-heading">
+          <div>
+            <strong>Crescendo {installedResult.version} was installed.</strong>
+            <p>Restart Crescendo to use the new version.</p>
+          </div>
+          <button class="primary" disabled={restarting} onclick={restartApp}>
+            {restarting ? "Restarting…" : "Restart Crescendo"}
+          </button>
+        </div>
         {#if !installedResult.package_removed}
           <p class="muted">The installer package could not be removed from the update cache.</p>
         {/if}
@@ -136,6 +155,14 @@
     {#if updateError}
       <p class="error">{updateError}</p>
     {/if}
+
+    <button
+      class="check"
+      disabled={updateState === "checking" || updateState === "installing"}
+      onclick={checkForUpdates}
+    >
+      {updateState === "checking" ? "Checking…" : "Check for updates"}
+    </button>
   </section>
 
   {#if failed}
@@ -158,10 +185,6 @@
   {/if}
 
   <footer>
-    <button disabled={updateState === "checking" || updateState === "installing"} onclick={checkForUpdates}>
-      {updateState === "checking" ? "Checking…" : "Check for updates"}
-    </button>
-    <span></span>
     <button onclick={closeWindow}>Close</button>
   </footer>
 </main>
@@ -282,11 +305,12 @@
     border-color: var(--accent);
   }
   footer {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    align-items: center;
-    gap: 8px;
+    display: flex;
+    justify-content: flex-end;
     padding-top: 2px;
+  }
+  button.check {
+    margin-top: 10px;
   }
   button {
     border: 1px solid var(--border);

@@ -298,6 +298,7 @@ pub fn run() {
             commands::misc::open_about_window,
             commands::update::update_check,
             commands::update::update_install,
+            commands::update::update_restart,
         ])
         // Runs in the same event-loop callback that hands the drop to the
         // webview, so the record exists before the webview can act on it.

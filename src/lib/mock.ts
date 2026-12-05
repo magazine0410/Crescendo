@@ -1117,6 +1117,9 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown>): P
     case "update_install":
       await new Promise((resolve) => setTimeout(resolve, 700));
       return { version: args.version as string, package_removed: true } as T;
+    case "update_restart":
+      window.location.reload();
+      return undefined as T;
     case "player_set_spectrum_enabled":
       return undefined as T;
     // The projectM commands (player_set_projectm_enabled,

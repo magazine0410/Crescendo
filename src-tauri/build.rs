@@ -118,6 +118,7 @@ const COMMANDS: &[&str] = &[
     "open_about_window",
     "update_check",
     "update_install",
+    "update_restart",
 ];
 
 fn cargo_version(lock: &str, package: &str) -> String {
