@@ -1,5 +1,5 @@
 // Icon registry for Icon.svelte. Lucide icons (https://lucide.dev), ISC licensed,
-// rendered at stroke-width 1.5 via currentColor. Hand-maintained — see CLAUDE.md
+// rendered at stroke-width 1.5 via currentColor. Hand-maintained — see AGENTS.md
 // (Frontend > icons) for how to add/change an icon and the custom-icon details.
 //   iconMap:     Eole glyph name  -> Lucide (or custom) icon name
 //   lucideIcons: icon name        -> inner SVG markup (24x24 viewBox, no <svg> wrapper)
