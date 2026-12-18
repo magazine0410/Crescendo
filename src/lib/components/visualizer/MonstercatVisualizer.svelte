@@ -146,6 +146,32 @@
     track ? (displayAlbumartist(track) ?? "") : station ? (station.artist ?? station.name) : "",
   );
   const title = $derived(track ? displayTitle(track) : (station?.title ?? ""));
+
+  // --- Fitting the names: a line too long for its room is set smaller, down
+  // to NAME_MIN_FIT of its size, and cut with an ellipsis past that ---
+  const NAME_MIN_FIT = 0.6;
+  let artistEl = $state<HTMLDivElement>();
+  let titleEl = $state<HTMLDivElement>();
+
+  /** Text width is proportional to font size, so one measurement at full
+      size gives the scale; the extra pixel absorbs scrollWidth's rounding. */
+  function fitNames() {
+    for (const el of [artistEl, titleEl]) {
+      if (!el) continue;
+      el.style.setProperty("--fit", "1");
+      const room = el.clientWidth;
+      const need = el.scrollWidth;
+      const fit = need > room ? Math.max(NAME_MIN_FIT, room / (need + 1)) : 1;
+      el.style.setProperty("--fit", String(fit));
+    }
+  }
+
+  $effect(() => {
+    void artist;
+    void title;
+    void frameW;
+    fitNames();
+  });
   const cover = $derived(
     track
       ? track.album_id != null
@@ -331,6 +357,8 @@
     layout();
     resizeObserver = new ResizeObserver(layout);
     resizeObserver.observe(stage);
+    // Montserrat loads the first time a name uses it, after the first fit.
+    document.fonts.addEventListener("loadingdone", fitNames);
     start();
     if (isTauri) {
       void listen<{ bands: number[]; rate: number }>("player:spectrum", (e) => {
@@ -346,6 +374,7 @@
     destroyed = true;
     cancelAnimationFrame(raf);
     resizeObserver?.disconnect();
+    document.fonts.removeEventListener("loadingdone", fitNames);
     unlisten?.();
   });
 
@@ -367,8 +396,8 @@
       <div class="info">
         <img class="cover" src={cover} alt="" onerror={onCoverError} />
         <div class="names">
-          <div class="artist" title={artist}>{artist}</div>
-          <div class="title" title={title}>{title}</div>
+          <div class="artist" title={artist} bind:this={artistEl}>{artist}</div>
+          <div class="title" title={title} bind:this={titleEl}>{title}</div>
         </div>
       </div>
     {/if}
@@ -434,10 +463,10 @@
   }
   .artist {
     font-weight: 600;
-    font-size: calc(var(--w) * 0.08);
+    font-size: calc(var(--w) * 0.08 * var(--fit, 1));
   }
   .title {
     font-weight: 300;
-    font-size: calc(var(--w) * 0.045);
+    font-size: calc(var(--w) * 0.045 * var(--fit, 1));
   }
 </style>
