@@ -38,8 +38,34 @@
   const SILENCE_MS = 400;
   const FADE_MS = 600; // colour change between genres
 
+  // --- Bokeh: soft specks drifting slowly behind the bars ---
+  const BOKEH_AREA = 22000; // stage area per speck, in CSS px²
+  const BOKEH_MAX = 70;
+
+  interface Speck {
+    x: number;
+    y: number;
+    r: number;
+    alpha: number;
+    vx: number;
+    vy: number;
+    phase: number;
+    /** How fast it brightens and fades, in radians per second. */
+    twinkle: number;
+  }
+
   let stage: HTMLDivElement;
   let canvas: HTMLCanvasElement;
+  let bokehCanvas: HTMLCanvasElement;
+  let bokehCtx: CanvasRenderingContext2D | null = null;
+  let specks: Speck[] = [];
+  let stageW = 0;
+  let stageH = 0;
+  let lastFrameAt = 0;
+  /** Seconds the specks have moved for; stands still while animations are off. */
+  let bokehClock = 0;
+  /** One soft disc, drawn once and stamped for every speck. */
+  let sprite: HTMLCanvasElement | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
   let frameW = $state(0);
 
@@ -176,11 +202,75 @@
     return `rgb(${shown.r}, ${shown.g}, ${shown.b})`;
   }
 
+  function makeSprite() {
+    const size = 64;
+    sprite = document.createElement("canvas");
+    sprite.width = size;
+    sprite.height = size;
+    const g = sprite.getContext("2d");
+    if (!g) return;
+    const half = size / 2;
+    const glow = g.createRadialGradient(half, half, 0, half, half, half);
+    glow.addColorStop(0, "rgba(246, 244, 238, 1)");
+    glow.addColorStop(0.4, "rgba(246, 244, 238, 0.6)");
+    glow.addColorStop(1, "rgba(246, 244, 238, 0)");
+    g.fillStyle = glow;
+    g.fillRect(0, 0, size, size);
+  }
+
+  /** Mostly small specks, a few larger and fainter ones that drift faster,
+      as if nearer. `anywhere` scatters it over the stage; otherwise it rises
+      in from below. */
+  function newSpeck(anywhere: boolean): Speck {
+    const r = 2 + Math.pow(Math.random(), 2.5) * 9;
+    return {
+      x: Math.random() * stageW,
+      y: anywhere ? Math.random() * stageH : stageH + r * 2,
+      r,
+      alpha: (0.22 + Math.random() * 0.3) * (1 - r / 22),
+      vx: (Math.random() - 0.5) * 5,
+      vy: -(2 + r * 0.9 + Math.random() * 3),
+      phase: Math.random() * Math.PI * 2,
+      twinkle: 0.2 + Math.random() * 0.4,
+    };
+  }
+
+  function drawBokeh(now: number) {
+    if (!bokehCtx || !sprite) return;
+    // Below Full animations the specks stay where they are.
+    const dt = lastFrameAt && prefs.transitions ? Math.min(0.1, (now - lastFrameAt) / 1000) : 0;
+    lastFrameAt = now;
+    bokehClock += dt;
+    const t = bokehClock;
+    bokehCtx.clearRect(0, 0, stageW, stageH);
+    bokehCtx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < specks.length; i++) {
+      let s = specks[i];
+      s.x += (s.vx + Math.sin(t * 0.3 + s.phase) * 2.5) * dt;
+      s.y += s.vy * dt;
+      if (s.y < -s.r * 2) s = specks[i] = newSpeck(false);
+      if (s.x < -s.r * 2) s.x += stageW + s.r * 4;
+      else if (s.x > stageW + s.r * 2) s.x -= stageW + s.r * 4;
+      bokehCtx.globalAlpha = s.alpha * (0.6 + 0.4 * Math.sin(t * s.twinkle + s.phase));
+      bokehCtx.drawImage(sprite, s.x - s.r * 2, s.y - s.r * 2, s.r * 4, s.r * 4);
+    }
+    bokehCtx.globalAlpha = 1;
+  }
+
   // --- Drawing ---
   function layout() {
+    stageW = stage.clientWidth;
+    stageH = stage.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    bokehCanvas.width = Math.max(1, Math.round(stageW * dpr));
+    bokehCanvas.height = Math.max(1, Math.round(stageH * dpr));
+    bokehCtx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const count = Math.min(BOKEH_MAX, Math.round((stageW * stageH) / BOKEH_AREA));
+    while (specks.length < count) specks.push(newSpeck(true));
+    specks.length = count;
+
     const w = Math.min(stage.clientWidth * MARGIN, (stage.clientHeight * MARGIN) / FRAME_H);
     frameW = Math.max(0, Math.floor(w));
-    const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(frameW * dpr));
     canvas.height = Math.max(1, Math.round(frameW * BARS_H * dpr));
     ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -192,6 +282,7 @@
       return;
     }
     raf = requestAnimationFrame(frame);
+    drawBokeh(now);
     if (!ctx || frameW === 0) return;
     if (!isTauri && player.status === "playing") previewTargets();
     const silent = now - lastSpectrumAt > SILENCE_MS;
@@ -221,6 +312,9 @@
   }
 
   function start() {
+    // A loop restarted after the tab was hidden does not move the specks
+    // by the whole time it was away.
+    lastFrameAt = 0;
     if (!raf && active && !destroyed) raf = requestAnimationFrame(frame);
   }
 
@@ -232,6 +326,8 @@
 
   onMount(() => {
     ctx = canvas.getContext("2d");
+    bokehCtx = bokehCanvas.getContext("2d");
+    makeSprite();
     layout();
     resizeObserver = new ResizeObserver(layout);
     resizeObserver.observe(stage);
@@ -259,6 +355,7 @@
 </script>
 
 <div class="stage" bind:this={stage}>
+  <canvas class="bokeh" bind:this={bokehCanvas}></canvas>
   <div
     class="frame"
     style:width={`${frameW}px`}
@@ -290,7 +387,16 @@
   }
   /* Its height stays the same while nothing is loaded, so the bars do not
      jump when a song starts. */
+  .bokeh {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
   .frame {
+    /* Positioned, so it paints above the bokeh layer. */
+    position: relative;
     display: flex;
     flex-direction: column;
   }
