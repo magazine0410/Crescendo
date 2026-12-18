@@ -394,7 +394,7 @@
     margin-bottom: 10px;
     color: var(--txt);
   }
-  label.check input { width: auto; margin: 0; accent-color: var(--txt-full); }
+  label.check input { margin: 0; }
   .hint { color: var(--txt-faded); font-size: 11px; line-height: 1.45; }
   .plugin-toolbar,
   .title-row,

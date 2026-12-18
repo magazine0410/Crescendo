@@ -709,7 +709,7 @@
     margin-bottom: 4px;
     font-size: 12px;
   }
-  input {
+  input:not([type="checkbox"]) {
     width: 100%;
     background: var(--bg-panel);
     border: 1px solid var(--border);
@@ -732,18 +732,8 @@
     margin-bottom: 12px;
     cursor: pointer;
   }
-  label.check input {
-    width: auto;
-    margin: 0;
-    flex: none;
-    accent-color: var(--txt-full);
-    cursor: pointer;
-  }
   label.check.disabled {
     color: var(--txt-faded);
-    cursor: default;
-  }
-  label.check.disabled input {
     cursor: default;
   }
   .appearance {

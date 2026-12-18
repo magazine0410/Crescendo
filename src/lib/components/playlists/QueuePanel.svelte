@@ -90,12 +90,6 @@
     font-size: 11px;
     cursor: pointer;
   }
-  .check input {
-    margin: 0;
-    flex: none;
-    accent-color: var(--txt-full);
-    cursor: pointer;
-  }
   .check:hover {
     color: var(--txt);
   }
