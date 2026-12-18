@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { prefs } from "$lib/stores/prefs.svelte";
-  import { isTauri, call } from "$lib/api";
+  import { isTauri } from "$lib/api";
   import { clamp, hexToRgba } from "$lib/color";
   import ColorPicker from "../common/ColorPicker.svelte";
 
@@ -103,8 +103,12 @@
   let targets: Float32Array = new Float32Array(0);
 
   function frame() {
+    if (!active || destroyed) {
+      raf = 0;
+      return;
+    }
     raf = requestAnimationFrame(frame);
-    if (!ctx || !active) return;
+    if (!ctx) return;
     resizeCanvas();
     const n = barCount();
     ensureArrays(n);
@@ -196,7 +200,7 @@
     ctx = canvas.getContext("2d");
     labelColor = getComputedStyle(stage).getPropertyValue("--txt-faded").trim() || labelColor;
     resizeCanvas();
-    raf = requestAnimationFrame(frame);
+    if (!raf) raf = requestAnimationFrame(frame);
 
     if (isTauri) {
       void listen<{ bands: number[]; rate: number }>("player:spectrum", (e) => {
@@ -215,15 +219,11 @@
     cancelAnimationFrame(raf);
     unlisten?.();
     unlisten = null;
-    if (isTauri) call("player_set_spectrum_enabled", { on: false }).catch(() => {});
   });
 
+  // Stopped while hidden rather than running and returning at once.
   $effect(() => {
-    if (!isTauri) return;
-    call("player_set_spectrum_enabled", { on: active }).catch(() => {});
-    return () => {
-      if (active) call("player_set_spectrum_enabled", { on: false }).catch(() => {});
-    };
+    if (active && !raf && !destroyed) raf = requestAnimationFrame(frame);
   });
 
   function onColor(hex: string) {

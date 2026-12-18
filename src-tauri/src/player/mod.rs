@@ -5,6 +5,7 @@
 //! is `crescendo_core::playback::Playback`; this module drives GStreamer from it.
 
 mod audio_filter;
+pub use audio_filter::{SPECTRUM_BANDS, SPECTRUM_BANDS_MAX};
 mod settle;
 mod station;
 
@@ -88,9 +89,13 @@ pub enum Cmd {
     /// Set the repeat mode outright; MPRIS clients name a mode rather than cycling.
     SetRepeat(RepeatMode),
     SetStopAfterCurrent(bool),
-    /// Toggle spectrum-analysis messages on the audio-filter; the frontend
-    /// enables this only while the Visualizer tab is visible.
-    SetSpectrumEnabled(bool),
+    /// Toggle spectrum-analysis messages on the audio-filter, at a number of
+    /// frequency bands; the frontend enables this only while the Visualizer
+    /// tab is visible.
+    SetSpectrum {
+        on: bool,
+        bands: u32,
+    },
     /// Toggle PCM frames for projectM. The tap is a side branch, resampled to
     /// projectM's expected 44.1 kHz without changing the audible stream.
     SetProjectMEnabled(bool),
@@ -338,6 +343,7 @@ struct Engine {
     replaygain_enabled: Arc<AtomicBool>,
     spectrum: gstreamer::Element,
     spectrum_on: bool,
+    spectrum_bands: u32,
     live: Arc<AtomicBool>,
     /// The appsink callback reads this without touching the player thread.
     projectm_enabled: Arc<AtomicBool>,
@@ -509,6 +515,7 @@ fn run_player(
         replaygain_enabled,
         spectrum,
         spectrum_on: false,
+        spectrum_bands: audio_filter::SPECTRUM_BANDS,
         live,
         projectm_enabled,
         projectm_pcm,
@@ -858,9 +865,15 @@ impl Engine {
                 self.playback().set_stop_after_current(on);
                 self.publish_state();
             }
-            Cmd::SetSpectrumEnabled(on) => {
+            Cmd::SetSpectrum { on, bands } => {
                 self.spectrum_on = on;
                 self.spectrum.set_property("post-messages", on);
+                // Setting the band count restarts the analysis, so only a
+                // change sets it.
+                if bands != self.spectrum_bands {
+                    self.spectrum_bands = bands;
+                    self.spectrum.set_property("bands", bands);
+                }
             }
             Cmd::SetProjectMEnabled(on) => {
                 self.projectm_enabled.store(on, Ordering::Relaxed);
@@ -1105,6 +1118,7 @@ impl Engine {
         self.live = pipeline.live;
         self.spectrum
             .set_property("post-messages", self.spectrum_on);
+        self.spectrum.set_property("bands", self.spectrum_bands);
         self.apply_volume();
     }
 

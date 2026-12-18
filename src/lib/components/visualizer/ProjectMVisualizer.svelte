@@ -148,10 +148,14 @@
   }
 
   function render() {
-    if (disposed) return;
+    // Stopped while hidden rather than running and returning at once.
+    if (disposed || !active) {
+      raf = 0;
+      return;
+    }
     raf = requestAnimationFrame(render);
     const runtime = module;
-    if (!runtime || status !== "ready" || !active) return;
+    if (!runtime || status !== "ready") return;
     if (!isTauri) feedPreviewAudio();
     else void pullPcm();
     runtime._crescendo_projectm_render();
@@ -313,8 +317,12 @@
     };
   });
 
+  $effect(() => {
+    if (active && !raf && !disposed) raf = requestAnimationFrame(render);
+  });
+
   onMount(() => {
-    raf = requestAnimationFrame(render);
+    if (!raf) raf = requestAnimationFrame(render);
     void initialise();
   });
 

@@ -6,6 +6,13 @@ mod replaygain;
 use gstreamer::prelude::*;
 use std::sync::{atomic::AtomicBool, Arc};
 
+/// The spectrum's band count when the Visualizer tab names none: what the
+/// Bars visualizer was tuned for.
+pub const SPECTRUM_BANDS: u32 = 512;
+/// The most bands the frontend may ask for. 2048 bands, about 11 Hz each at
+/// 44.1 kHz, is what the Monstercat visualizer uses.
+pub const SPECTRUM_BANDS_MAX: u32 = 2048;
+
 pub fn build(
     replaygain_enabled: Arc<AtomicBool>,
 ) -> Result<gstreamer::Bin, gstreamer::glib::Error> {

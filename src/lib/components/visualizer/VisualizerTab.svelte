@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import {
     call,
     isTauri,
@@ -14,6 +14,7 @@
   import VirtualList from "$lib/virtual/VirtualList.svelte";
   import Select from "../common/Select.svelte";
   import BarsVisualizer from "./BarsVisualizer.svelte";
+  import MonstercatVisualizer from "./MonstercatVisualizer.svelte";
   import ProjectMVisualizer from "./ProjectMVisualizer.svelte";
 
   interface Props {
@@ -81,8 +82,15 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
 
+  function isProjectMMode(mode: VisualizerMode): boolean {
+    return mode.startsWith("projectm_");
+  }
+  const isProjectM = $derived(isProjectMMode(prefs.values.visualizer_mode));
+
   const selectorValue = $derived.by(() => {
     switch (prefs.values.visualizer_mode) {
+      case "monstercat":
+        return "monstercat";
       case "projectm_en_d":
         return "en-d";
       case "projectm_preset":
@@ -244,14 +252,17 @@
   /** Every option is a mode the app can already be in, so selecting one only
       has to switch to it — no option needs undoing after the fact. */
   async function selectVisualizer(value: string) {
-    if (value === "bars") {
+    if (value === "bars" || value === "monstercat") {
       error = "";
       notice = "";
+      // Unloaded rather than paused, so MilkDrop takes no memory or GPU time
+      // while another visualizer runs; choosing it again loads it afresh.
+      projectmMounted = false;
       activePreset = null;
       activeRef = null;
       activeAssets = [];
       activeAssetGrant = "";
-      await setMode("bars");
+      await setMode(value);
     } else if (value === "en-d") {
       const match = bundled.find((preset) => preset.file === savedBundledKey());
       const next = match ?? bundled[Math.floor(Math.random() * bundled.length)];
@@ -297,14 +308,14 @@
           imported.presets.find((preset) => preset.id === prefs.values.visualizer_preset) ??
           imported.presets[0];
         await showImported(selected);
-      } else if (mode !== "bars") {
+      } else if (isProjectMMode(mode)) {
         const selected =
           bundled.find((preset) => preset.file === savedBundledKey()) ?? bundled[0];
         if (selected) await showBundled(selected);
       }
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
-      if (prefs.values.visualizer_mode !== "bars") await setMode("bars");
+      if (isProjectMMode(prefs.values.visualizer_mode)) await setMode("bars");
     } finally {
       busy = false;
     }
@@ -363,7 +374,21 @@
     return () => window.clearInterval(timer);
   });
 
+  // The one place the spectrum is switched, so a change between Bars and
+  // Monstercat sends a single command instead of one off and one on that could
+  // arrive in either order. Monstercat reads finer bands for its bass bars.
+  $effect(() => {
+    if (!isTauri) return;
+    const mode = prefs.values.visualizer_mode;
+    const on = active && (mode === "bars" || mode === "monstercat");
+    const bands = mode === "monstercat" ? 2048 : 512;
+    call("player_set_spectrum_enabled", { on, bands }).catch(() => {});
+  });
+
   onMount(() => void restore());
+  onDestroy(() => {
+    if (isTauri) call("player_set_spectrum_enabled", { on: false }).catch(() => {});
+  });
 </script>
 
 <div class="vis" style:padding-bottom={`${ui.bottombarH}px`}>
@@ -376,6 +401,7 @@
         disabled={busy}
         options={[
           { value: "bars", label: "Bars" },
+          { value: "monstercat", label: "Monstercat" },
           { value: "en-d", label: "MilkDrop: En D" },
           ...(prefs.values.visualizer_mode === "projectm_preset"
             ? [{ value: "current-preset", label: "MilkDrop: Selected preset" }]
@@ -388,7 +414,7 @@
       />
       <button class="action" disabled={busy} onclick={openChooser}>Choose preset...</button>
       <button class="action" disabled={busy} onclick={importFolder}>Import folder...</button>
-      {#if activePreset && prefs.values.visualizer_mode !== "bars"}
+      {#if activePreset && isProjectM}
         <span class="preset-name" title={activePreset.name}>{activePreset.name}</span>
       {/if}
     </div>
@@ -396,16 +422,18 @@
     <div class="viewport">
       {#if prefs.values.visualizer_mode === "bars"}
         <BarsVisualizer {active} />
+      {:else if prefs.values.visualizer_mode === "monstercat"}
+        <MonstercatVisualizer {active} />
       {:else if !projectmMounted}
         <div class="empty">{busy ? "Loading visualizer…" : "Select a projectM preset"}</div>
       {/if}
-      {#if projectmMounted}
-        <div class="projectm-layer" class:shown={prefs.values.visualizer_mode !== "bars"}>
+      {#if projectmMounted && isProjectM}
+        <div class="projectm-layer">
           <ProjectMVisualizer
             preset={activePreset}
             assets={activeAssets}
             assetGrant={activeAssetGrant}
-            active={active && prefs.values.visualizer_mode !== "bars"}
+            {active}
             onerror={onProjectMError}
             onpresetfail={onPresetFail}
           />
@@ -490,12 +518,8 @@
     color: var(--txt-faded);
   }
   .projectm-layer {
-    display: none;
     position: absolute;
     inset: 0;
-  }
-  .projectm-layer.shown {
-    display: block;
   }
   .toolbar {
     --select-width: 171px;

@@ -31,3 +31,19 @@
   font-weight: 700;
   font-style: normal;
 }
+
+/* Montserrat (SIL OFL, static/fonts/montserrat/OFL.txt), from
+   github.com/JulietaUla/Montserrat: the Monstercat visualizer's artist
+   (SemiBold 600) and title (Light 300). */
+@font-face {
+  font-family: "Montserrat";
+  src: url("/fonts/montserrat/Montserrat-Light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Montserrat";
+  src: url("/fonts/montserrat/Montserrat-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+}

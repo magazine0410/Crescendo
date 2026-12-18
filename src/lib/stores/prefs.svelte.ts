@@ -13,7 +13,12 @@ export type CollectionsPlacement = "above" | "within" | "below";
     collapsible headers stacked vertically, with one open or all collapsed. */
 export type FilterPanelLayout = "tabs" | "list";
 
-export type VisualizerMode = "bars" | "projectm_en_d" | "projectm_preset" | "projectm_import";
+export type VisualizerMode =
+  | "bars"
+  | "monstercat"
+  | "projectm_en_d"
+  | "projectm_preset"
+  | "projectm_import";
 
 /** Settings > General > Animations. "full" keeps everything, "partial" keeps
     only smooth scrolling, "disabled" drops that too. The visualizer is not
@@ -246,6 +251,7 @@ class PrefsStore {
     if (raw.visualizer_color) v.visualizer_color = raw.visualizer_color;
     if (
       raw.visualizer_mode === "bars" ||
+      raw.visualizer_mode === "monstercat" ||
       raw.visualizer_mode === "projectm_en_d" ||
       raw.visualizer_mode === "projectm_preset" ||
       raw.visualizer_mode === "projectm_import"

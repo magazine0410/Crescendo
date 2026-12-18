@@ -183,8 +183,16 @@ pub async fn player_set_stop_after_current(
 pub async fn player_set_spectrum_enabled(
     state: State<'_, AppState>,
     on: bool,
+    bands: Option<u32>,
 ) -> Result<(), String> {
-    state.player.send(Cmd::SetSpectrumEnabled(on))
+    use crate::player::{SPECTRUM_BANDS, SPECTRUM_BANDS_MAX};
+    let bands = bands.unwrap_or(SPECTRUM_BANDS);
+    if !(2..=SPECTRUM_BANDS_MAX).contains(&bands) {
+        return Err(format!(
+            "the spectrum takes 2 to {SPECTRUM_BANDS_MAX} bands"
+        ));
+    }
+    state.player.send(Cmd::SetSpectrum { on, bands })
 }
 
 #[tauri::command]
