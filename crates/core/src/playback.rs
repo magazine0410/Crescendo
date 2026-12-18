@@ -90,6 +90,10 @@ pub struct Playback {
     /// One-shot "stop after this song". Declines the handoff so EOS fires;
     /// it belongs to one stream, so any explicit change clears it.
     stop_after_current: bool,
+    /// Playback stopped because stop-after-queue ended it with the last
+    /// queued track, so a track added to the queue starts at once. Any
+    /// explicit change clears it.
+    queue_ended: bool,
 }
 
 impl Playback {
@@ -220,7 +224,10 @@ impl Playback {
         if stop_armed {
             return None;
         }
-        self.queue.advance()
+        let next = self.queue.advance();
+        self.queue_ended =
+            next.is_none() && self.queue.stop_after_queue && self.queue.current_from_queue();
+        next
     }
 
     /// A playback error, the `failures`th in a row. Where it moves to, or None
@@ -243,6 +250,7 @@ impl Playback {
     fn begin_switch(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.stop_after_current = false;
+        self.queue_ended = false;
         self.phase = Phase::Switching {
             from: self.status(),
         };
@@ -286,8 +294,12 @@ impl Playback {
         self.queue.previous()
     }
 
+    /// A stop that follows a switch, such as the end of the walk, keeps what
+    /// that switch decided.
     pub fn begin_stop(&mut self) {
-        self.begin_switch();
+        if !matches!(self.phase, Phase::Switching { .. }) {
+            self.begin_switch();
+        }
     }
 
     /// Start replacing the stream with a station. The caller then sets its uri
@@ -358,6 +370,25 @@ impl Playback {
     pub fn edit_queue<T>(&mut self, edit: impl FnOnce(&mut PlayQueue) -> T) -> T {
         self.generation = self.generation.wrapping_add(1);
         edit(&mut self.queue)
+    }
+
+    /// Add tracks to the queue. The first of them when the queue had ended
+    /// playback; the caller then loads it, as after any switch.
+    pub fn queue_add(&mut self, ids: &[i64]) -> Option<i64> {
+        self.edit_queue(|q| q.queue_add(ids));
+        if ids.is_empty() || !self.queue_ended || self.phase != Phase::Stopped {
+            return None;
+        }
+        self.begin_switch();
+        // A skip, so a repeat-one set since the stop does not replay the old track.
+        self.queue.skip()
+    }
+
+    pub fn set_stop_after_queue(&mut self, on: bool) {
+        self.edit_queue(|q| q.stop_after_queue = on);
+        if !on {
+            self.queue_ended = false;
+        }
     }
 
     pub fn set_stop_after_current(&mut self, on: bool) {
@@ -807,6 +838,101 @@ mod tests {
         p.loaded(20);
         assert_eq!(p.ended(), None);
         assert_eq!(p.queue().current(), Some(20));
+    }
+
+    /// What the engine does when a walk returns no track.
+    fn stop(p: &mut Playback) {
+        p.begin_stop();
+        p.stopped();
+    }
+
+    fn playing_with_stop_after_queue(ids: &[i64], start: usize) -> Playback {
+        let mut p = playing(ids, start);
+        p.set_stop_after_queue(true);
+        p
+    }
+
+    #[test]
+    fn stop_after_queue_declines_the_handoff_after_the_last_queued_track() {
+        let mut p = playing_with_stop_after_queue(&[10, 20], 0);
+        assert_eq!(p.queue_add(&[99]), None, "an add while playing only queues");
+        assert_eq!(reserve(&mut p), 99);
+        assert_eq!(p.stream_started(), StreamStarted::HandedOver);
+        assert_eq!(p.handoff_candidate(), None);
+        assert_eq!(p.ended(), None);
+        stop(&mut p);
+        assert_eq!(p.queue().current(), Some(99));
+    }
+
+    #[test]
+    fn a_chain_of_short_queued_tracks_ends_at_the_queue() {
+        let mut p = playing_with_stop_after_queue(&[10, 20], 0);
+        p.queue_add(&[98, 99]);
+        assert_eq!(reserve(&mut p), 98);
+        assert_eq!(reserve(&mut p), 99);
+        assert_eq!(p.handoff_candidate(), None);
+    }
+
+    #[test]
+    fn a_track_added_after_the_queue_ended_playback_starts_once() {
+        let mut p = playing_with_stop_after_queue(&[10, 20], 0);
+        p.queue_add(&[99]);
+        assert_eq!(p.ended(), Some(99));
+        p.loaded(99);
+        assert_eq!(p.ended(), None);
+        stop(&mut p);
+        assert_eq!(p.queue_add(&[97, 98]), Some(97));
+        p.loaded(97);
+        assert_eq!(p.queue().queue_ids(), [98]);
+        assert_eq!(p.queue_add(&[96]), None, "already playing");
+    }
+
+    #[test]
+    fn an_add_during_the_last_queued_tracks_end_plays_next() {
+        let mut p = playing_with_stop_after_queue(&[10, 20], 0);
+        p.queue_add(&[99]);
+        assert_eq!(p.ended(), Some(99));
+        p.loaded(99);
+        // about-to-finish found nothing to reserve, then a track is queued.
+        assert_eq!(p.handoff_candidate(), None);
+        assert_eq!(p.queue_add(&[98]), None);
+        assert_eq!(p.ended(), Some(98));
+    }
+
+    #[test]
+    fn only_a_stop_by_the_queue_starts_an_added_track() {
+        // The user stopped during the last queued track.
+        let mut p = playing_with_stop_after_queue(&[10, 20], 0);
+        p.queue_add(&[99]);
+        assert_eq!(p.ended(), Some(99));
+        p.loaded(99);
+        stop(&mut p);
+        assert_eq!(p.queue_add(&[98]), None);
+
+        // The context ran out.
+        let mut p = playing_with_stop_after_queue(&[10], 0);
+        assert_eq!(p.ended(), None);
+        stop(&mut p);
+        assert_eq!(p.queue_add(&[98]), None);
+
+        // The setting was turned off after the stop.
+        let mut p = playing_with_stop_after_queue(&[10, 20], 0);
+        p.queue_add(&[99]);
+        assert_eq!(p.ended(), Some(99));
+        p.loaded(99);
+        assert_eq!(p.ended(), None);
+        stop(&mut p);
+        p.set_stop_after_queue(false);
+        assert_eq!(p.queue_add(&[98]), None);
+    }
+
+    #[test]
+    fn without_stop_after_queue_the_context_resumes() {
+        let mut p = playing(&[10, 20], 0);
+        p.queue_add(&[99]);
+        assert_eq!(reserve(&mut p), 99);
+        assert_eq!(p.stream_started(), StreamStarted::HandedOver);
+        assert_eq!(reserve(&mut p), 20);
     }
 
     #[test]

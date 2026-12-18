@@ -54,6 +54,9 @@ pub struct PlayQueue {
     adhoc: Vec<i64>,
     pub shuffle: bool,
     pub repeat: RepeatMode,
+    /// Stop when a queued track ends and nothing else is queued, rather than
+    /// going back to the context. A track the context plays is not affected.
+    pub stop_after_queue: bool,
     /// Set when the current track came from the ad-hoc queue.
     playing_adhoc: Option<i64>,
     /// Shuffle weight by track id; unlisted tracks weigh 1. Empty means every
@@ -82,6 +85,11 @@ impl PlayQueue {
             return None;
         }
         self.pos.map(|p| self.order[p])
+    }
+
+    /// Whether the current track came from the ad-hoc queue.
+    pub fn current_from_queue(&self) -> bool {
+        self.playing_adhoc.is_some()
     }
 
     pub fn current(&self) -> Option<i64> {
@@ -208,15 +216,25 @@ impl PlayQueue {
         }
         let mut queued = 0;
         let mut pos = self.pos;
+        let mut from_queue = self.playing_adhoc.is_some();
         for step in reserved {
             match step {
                 Step::Repeat => {}
-                Step::Queued(_) => queued += 1,
-                Step::Context(index) => pos = self.order.iter().position(|&i| i == index),
+                Step::Queued(_) => {
+                    queued += 1;
+                    from_queue = true;
+                }
+                Step::Context(index) => {
+                    pos = self.order.iter().position(|&i| i == index);
+                    from_queue = false;
+                }
             }
         }
         if let Some(&id) = self.adhoc.get(queued) {
             return Some(Step::Queued(id));
+        }
+        if from_queue && self.stop_after_queue {
+            return None;
         }
         let n = self.order.len();
         if n == 0 {
@@ -286,14 +304,18 @@ impl PlayQueue {
 
     /// The track a manual Next goes to. Like [`advance`](Self::advance), except
     /// that repeat-one holds only a song that ends on its own, not one the user
-    /// skips: the queue and context then walk as if repeat were off.
+    /// skips: the queue and context then walk as if repeat were off. Nor does
+    /// stop-after-queue stop a skip, so Next leads from the queue back into
+    /// the context.
     pub fn skip(&mut self) -> Option<i64> {
-        if self.repeat != RepeatMode::One {
-            return self.advance();
+        let (repeat, stop_after_queue) = (self.repeat, self.stop_after_queue);
+        if repeat == RepeatMode::One {
+            self.repeat = RepeatMode::Off;
         }
-        self.repeat = RepeatMode::Off;
+        self.stop_after_queue = false;
         let next = self.advance();
-        self.repeat = RepeatMode::One;
+        self.repeat = repeat;
+        self.stop_after_queue = stop_after_queue;
         next
     }
 
@@ -485,6 +507,58 @@ mod tests {
         assert_eq!(q.advance(), Some(98));
         assert_eq!(q.advance(), Some(20)); // context resumes where it left off
         assert_eq!(q.advance(), Some(30));
+    }
+
+    #[test]
+    fn stop_after_queue_ends_with_the_last_queued_track() {
+        let mut q = PlayQueue {
+            stop_after_queue: true,
+            ..PlayQueue::default()
+        };
+        q.set_context(vec![10, 20, 30], 0);
+        // Tracks the context plays walk on as usual.
+        assert_eq!(q.advance(), Some(20));
+        q.queue_add(&[99, 98]);
+        assert_eq!(q.advance(), Some(99));
+        assert_eq!(q.advance(), Some(98));
+        assert_eq!(q.advance(), None);
+        assert_eq!(q.current(), Some(98));
+        // Repeat-all does not take it back into the context either.
+        q.repeat = RepeatMode::All;
+        assert_eq!(q.peek_advance(), None);
+        // A track added afterwards is next.
+        q.queue_add(&[97]);
+        assert_eq!(q.advance(), Some(97));
+    }
+
+    #[test]
+    fn stop_after_queue_follows_reserved_steps() {
+        let mut q = PlayQueue {
+            stop_after_queue: true,
+            ..PlayQueue::default()
+        };
+        q.set_context(vec![10, 20, 30], 0);
+        q.queue_add(&[99]);
+        // From the context, past one reserved queued track.
+        assert_eq!(q.step_after([Step::Queued(99)]), None);
+        // A reserved context track walks on.
+        assert_eq!(
+            q.step_after([Step::Queued(99), Step::Context(1)]),
+            Some(Step::Context(2))
+        );
+    }
+
+    #[test]
+    fn skip_leaves_the_queue_for_the_context_despite_stop_after_queue() {
+        let mut q = PlayQueue {
+            stop_after_queue: true,
+            ..PlayQueue::default()
+        };
+        q.set_context(vec![10, 20], 0);
+        q.queue_add(&[99]);
+        assert_eq!(q.advance(), Some(99));
+        assert_eq!(q.skip(), Some(20));
+        assert!(q.stop_after_queue);
     }
 
     #[test]

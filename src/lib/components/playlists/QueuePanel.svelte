@@ -4,14 +4,39 @@
   import { openContextMenu } from "../common/ContextMenu.svelte";
   import { openTrackInFileManagerItem, tagEditItem } from "$lib/menu";
   import { fileDrag } from "$lib/fileDrag";
+  import { prefs } from "$lib/stores/prefs.svelte";
+
+  let stopSaving = $state(false);
+
+  async function setStopAfterQueue(on: boolean) {
+    stopSaving = true;
+    try {
+      await prefs.set("stop_after_queue", on);
+    } catch (error) {
+      console.error("could not save stop after the queue ends", error);
+    } finally {
+      stopSaving = false;
+    }
+  }
 </script>
 
 <aside class="queue">
   <div class="header">
-    <span>Queued files</span>
-    {#if queue.tracks.length > 0}
-      <button class="clear" onclick={() => queue.clear()}>Clear</button>
-    {/if}
+    <div class="title">
+      <span>Song queue</span>
+      {#if queue.tracks.length > 0}
+        <button class="clear" onclick={() => queue.clear()}>Clear</button>
+      {/if}
+    </div>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={prefs.values.stop_after_queue}
+        disabled={stopSaving}
+        onchange={(e) => setStopAfterQueue(e.currentTarget.checked)}
+      />
+      Stop after the queue ends
+    </label>
   </div>
   {#if queue.tracks.length === 0}
     <div class="empty">Queue is empty</div>
@@ -47,14 +72,32 @@
     overflow: hidden;
   }
   .header {
+    padding: 0 12px 8px;
+    color: var(--txt-faded);
+    border-bottom: 1px solid var(--hairline);
+    flex: none;
+  }
+  .title {
     display: flex;
     align-items: center;
     justify-content: space-between;
     height: var(--header-h);
-    padding: 0 12px;
-    color: var(--txt-faded);
-    border-bottom: 1px solid var(--hairline);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .check input {
+    margin: 0;
     flex: none;
+    accent-color: var(--txt-full);
+    cursor: pointer;
+  }
+  .check:hover {
+    color: var(--txt);
   }
   .clear {
     color: var(--txt-faded);

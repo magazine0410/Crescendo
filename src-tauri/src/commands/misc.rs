@@ -97,6 +97,11 @@ pub async fn prefs_set(
             "false" => Some(Cmd::SetReplayGain(false)),
             _ => return Err("ReplayGain must be enabled or disabled".into()),
         },
+        "stop_after_queue" => match value.as_str() {
+            "true" => Some(Cmd::SetStopAfterQueue(true)),
+            "false" => Some(Cmd::SetStopAfterQueue(false)),
+            _ => return Err("stop after the queue ends must be enabled or disabled".into()),
+        },
         ShuffleMode::PREF_KEY => match ShuffleMode::parse(&value) {
             Some(mode) => Some(Cmd::SetShuffleMode(mode)),
             None => return Err("the shuffle mode must be random or weighted".into()),

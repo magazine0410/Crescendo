@@ -76,6 +76,7 @@ pub enum Cmd {
     /// Playback speed within RATE_MIN..=RATE_MAX; the pitch is kept.
     SetRate(f64),
     SetReplayGain(bool),
+    SetStopAfterQueue(bool),
     /// Publish current database metadata after Forte saves without interrupting audio.
     RefreshMetadata,
     SetShuffle(bool),
@@ -533,6 +534,8 @@ fn run_player(
     };
     engine.apply_volume();
     engine.shuffle_mode = engine.db.shuffle_mode();
+    let stop_after_queue = engine.db.stop_after_queue();
+    engine.playback().set_stop_after_queue(stop_after_queue);
     engine.load_shuffle_weights();
 
     let mut last_tick = Instant::now();
@@ -801,6 +804,9 @@ impl Engine {
             Cmd::SetReplayGain(enabled) => {
                 self.replaygain_enabled.store(enabled, Ordering::Relaxed);
             }
+            Cmd::SetStopAfterQueue(on) => {
+                self.playback().set_stop_after_queue(on);
+            }
             Cmd::SetVolume(v) => {
                 // NaN survives clamp, and glib panics on it as a property.
                 if !v.is_finite() {
@@ -866,8 +872,12 @@ impl Engine {
                 }
             }
             Cmd::QueueAdd(ids) => {
-                self.playback().edit_queue(|q| q.queue_add(&ids));
+                // Starts the added track when the queue had ended playback.
+                let start = self.playback().queue_add(&ids);
                 self.sync_queue_shared();
+                if let Some(id) = start {
+                    self.start_track(id);
+                }
             }
             Cmd::QueueRemove(items) => {
                 self.playback().edit_queue(|q| q.queue_remove(&items));

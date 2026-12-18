@@ -83,6 +83,11 @@ impl Db {
             == Some("true")
     }
 
+    /// The `stop_after_queue` preference, on unless set to "false".
+    pub fn stop_after_queue(&self) -> bool {
+        self.prefs_get("stop_after_queue").ok().flatten().as_deref() != Some("false")
+    }
+
     pub fn prefs_delete(&self, key: &str) -> Result<()> {
         self.with(|conn| {
             conn.execute("DELETE FROM prefs WHERE key = ?1", [key])?;

@@ -52,6 +52,9 @@ export interface Prefs {
   scan_threads: number;
   show_waveform: boolean;
   replaygain_enabled: boolean;
+  /** Stop when the last queued song ends instead of going back to the
+      album or playlist; a song added afterwards starts at once. */
+  stop_after_queue: boolean;
   /** Random makes every shuffled order equally likely; weighted draws
       higher-rated tracks earlier in each pass (see rating.rs). */
   shuffle_mode: ShuffleMode;
@@ -124,6 +127,7 @@ const DEFAULTS: Prefs = {
   scan_threads: 4,
   show_waveform: false,
   replaygain_enabled: false,
+  stop_after_queue: true,
   shuffle_mode: "random",
   library_view: "album_wall",
   default_tab: "playlists",
@@ -218,6 +222,7 @@ class PrefsStore {
     if (raw.scan_threads) v.scan_threads = clampScanThreads(parseInt(raw.scan_threads, 10));
     if (raw.show_waveform) v.show_waveform = raw.show_waveform === "true";
     if (raw.replaygain_enabled) v.replaygain_enabled = raw.replaygain_enabled === "true";
+    if (raw.stop_after_queue) v.stop_after_queue = raw.stop_after_queue !== "false";
     if (raw.shuffle_mode === "random" || raw.shuffle_mode === "weighted")
       v.shuffle_mode = raw.shuffle_mode;
     if (raw.library_view === "track_list" || raw.library_view === "album_wall")

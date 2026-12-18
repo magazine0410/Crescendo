@@ -33,7 +33,7 @@
     collapsePersistKey="queuePanelCollapsed"
     collapsed={ui.queuePanelCollapsed}
     panelId="playlist-queue-panel"
-    label="Queued files"
+    label="Song queue"
     transitionsReady={ui.layoutReady}
     onresize={(px) => (ui.queuePanelW = px)}
     oncollapsedchange={(collapsed) => (ui.queuePanelCollapsed = collapsed)}
