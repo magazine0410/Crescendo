@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-folder-add"
+description = "Enables the library_folder_add command without any pre-configured scope."
+commands.allow = ["library_folder_add"]
+
+[[permission]]
+identifier = "deny-library-folder-add"
+description = "Denies the library_folder_add command without any pre-configured scope."
+commands.deny = ["library_folder_add"]

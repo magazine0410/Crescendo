@@ -93,6 +93,44 @@ pub struct ScanProgress {
     pub done: bool,
     /// The scan stopped early on request, so nothing was marked missing.
     pub cancelled: bool,
+    /// Files the library already held in the scanned folders, to measure
+    /// `scanned` against. 0 in a first scan.
+    pub expected: u64,
+}
+
+/// How much of a music folder the Library shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderState {
+    Shown,
+    Hidden,
+    /// Some of the folders in it are ticked and some are not.
+    Mixed,
+}
+
+/// One of the folders a scan reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFolder {
+    pub id: i64,
+    pub path: String,
+    pub state: FolderState,
+}
+
+/// A folder in a [`FolderTree`]. `shown` is its own tick; its contents have
+/// theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderNode {
+    pub name: String,
+    /// 0 for the music folder itself.
+    pub depth: usize,
+    pub shown: bool,
+}
+
+/// A music folder with its subfolders, each parent right before its contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderTree {
+    pub path: String,
+    pub folders: Vec<FolderNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

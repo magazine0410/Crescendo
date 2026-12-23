@@ -26,7 +26,7 @@ fn db_with_one_track(dir: &Path, path: &str) -> (Db, i64) {
 
 fn run(db: &Db, root: &Path) -> anyhow::Result<()> {
     let opts = ScanOptions {
-        root: root.to_path_buf(),
+        roots: vec![root.to_path_buf()],
         threads: 1,
         full: false,
     };
@@ -94,7 +94,7 @@ fn scan_at(db: &Db, root: &Path) -> anyhow::Result<crescendo_core::model::ScanPr
     scan(
         db,
         &ScanOptions {
-            root: root.to_owned(),
+            roots: vec![root.to_owned()],
             threads: 1,
             full: false,
         },

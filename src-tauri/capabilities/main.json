@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "The main window: every application command except the three the About window owns, plus the file pickers and 'reveal in file manager'.",
+  "description": "The main window: every application command except those only the About and music folder windows use, plus the file pickers and 'reveal in file manager'.",
   "windows": [
     "main"
   ],
@@ -11,6 +11,11 @@
     "allow-scan-start",
     "allow-scan-cancel",
     "allow-scan-running",
+    "allow-library-folders",
+    "allow-library-folder-add",
+    "allow-library-folder-remove",
+    "allow-library-folder-set-shown",
+    "allow-open-folders-window",
     "allow-tag-edit-open",
     "allow-library-stats",
     "allow-browse-values",

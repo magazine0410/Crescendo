@@ -1,6 +1,6 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -484,6 +484,55 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
             [crate::songlink::SINCE_KEY],
         )?;
     }
+    if version < 18 {
+        // Several music folders, and folders the Library leaves out (see
+        // crate::db::folders). The `library_path` preference becomes the
+        // first folder; it stays stored for a build from before this version,
+        // and to tell a new library from one whose folders were all removed.
+        // The library-order index follows the views' new condition.
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS library_folders (
+               id INTEGER PRIMARY KEY,
+               path TEXT NOT NULL UNIQUE
+             );
+             CREATE TABLE IF NOT EXISTS folder_rules (
+               path TEXT PRIMARY KEY,
+               hidden INTEGER NOT NULL
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS prefs (
+               key TEXT PRIMARY KEY,
+               value TEXT NOT NULL
+             );",
+        )?;
+        let has_column: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tracks') WHERE name = 'hidden')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_column {
+            tx.execute_batch("ALTER TABLE tracks ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
+        }
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS idx_tracks_library_order;
+             CREATE INDEX idx_tracks_library_order ON tracks(
+               albumartist COLLATE NOCASE, year, album COLLATE NOCASE,
+               disc_no, track_no, path
+             ) WHERE missing = 0 AND hidden = 0;",
+        )?;
+        let folder: Option<String> = tx
+            .query_row(
+                "SELECT value FROM prefs WHERE key = 'library_path'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(folder) = folder.filter(|folder| !folder.trim().is_empty()) {
+            tx.execute(
+                "INSERT OR IGNORE INTO library_folders(path) VALUES (?1)",
+                [super::folders::trim_folder(&folder)],
+            )?;
+        }
+    }
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
     tx.commit()?;
     Ok(())
@@ -608,7 +657,7 @@ mod tests {
         conn.execute_batch("PRAGMA user_version = 11;").unwrap();
         migrate(&mut conn).unwrap();
         let sql = format!(
-            "EXPLAIN QUERY PLAN SELECT id FROM tracks WHERE missing = 0 \
+            "EXPLAIN QUERY PLAN SELECT id FROM tracks WHERE missing = 0 AND hidden = 0 \
              ORDER BY {} LIMIT 200 OFFSET 150000",
             crate::db::queries::LIBRARY_SORT,
         );

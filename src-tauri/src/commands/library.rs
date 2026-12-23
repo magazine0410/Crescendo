@@ -96,11 +96,12 @@ fn default_library_path() -> String {
         .unwrap_or_default()
 }
 
-/// Releases up to 1.0.2 fell back to the developer's own music folder when no
-/// folder was set. A library scanned from there keeps it, saved as a real
-/// preference; every other library gets the XDG music folder. Saving it means
-/// Settings shows the folder a scan will actually read.
-pub fn ensure_library_path(db: &crescendo_core::Db) {
+/// Give a new library its first music folder. Releases up to 1.0.2 fell back
+/// to the developer's own music folder when none was set; a library scanned
+/// from there keeps it, and every other one gets the XDG music folder. The
+/// `library_path` preference says this was done, so a library whose folders
+/// were all removed stays without one.
+pub fn ensure_library_folder(db: &crescendo_core::Db) {
     const PREVIOUS_DEFAULT: &str = "/mnt/Mythic_Meme/Music/";
     if !matches!(db.prefs_get("library_path"), Ok(None)) {
         return;
@@ -119,7 +120,13 @@ pub fn ensure_library_path(db: &crescendo_core::Db) {
     } else {
         default_library_path()
     };
-    if let Err(error) = db.prefs_set("library_path", &path) {
+    let saved = db.prefs_set("library_path", &path).and_then(|()| {
+        if path.is_empty() {
+            return Ok(());
+        }
+        db.library_folder_add(&path)
+    });
+    if let Err(error) = saved {
         log::warn!("could not save the music folder: {error}");
     }
 }
@@ -143,11 +150,7 @@ pub async fn scan_start(
     let db = state.db.clone();
     let art = state.art.clone();
     let cancel = state.scan_cancel.clone();
-    let root = db
-        .prefs_get("library_path")
-        .ok()
-        .flatten()
-        .unwrap_or_else(default_library_path);
+    let roots = db.library_folder_paths().map_err(|e| e.to_string())?;
     let threads: usize = db
         .prefs_get("scan_threads")
         .ok()
@@ -163,7 +166,7 @@ pub async fn scan_start(
         .spawn(move || {
             let scanning_guard = scanning_guard;
             let opts = ScanOptions {
-                root: root.into(),
+                roots,
                 threads,
                 full,
             };
@@ -195,6 +198,8 @@ pub async fn scan_start(
                 Err(e) => {
                     log::error!("scan failed: {e}");
                     let _ = app.emit("scan:error", e.to_string());
+                    // The folders without a problem were scanned.
+                    let _ = app.emit("library:changed", ());
                 }
             }
         })

@@ -8,6 +8,9 @@ const KEY_EXPR: &str =
 
 /// Rebuild the albums table from tracks in one aggregate pass. Upserting on
 /// `key` preserves album ids (thumbnail cache and cover_source stay valid).
+/// An album keeps its row while all its songs are hidden, because playlists
+/// still show its cover, but the counts cover only the songs the Library
+/// shows.
 pub fn rebuild(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     rebuild_in_transaction(&tx)?;
@@ -18,6 +21,7 @@ pub fn rebuild(conn: &Connection) -> Result<()> {
 /// Reuse a caller's transaction when track edits and album membership must
 /// become visible together.
 pub(crate) fn rebuild_in_transaction(conn: &Connection) -> Result<()> {
+    crate::db::folders::apply_rules(conn)?;
     conn.execute_batch(&format!(
         r#"
         INSERT INTO albums(key, album, albumartist, albumartist_sort, year, genre,
@@ -32,8 +36,8 @@ pub(crate) fn rebuild_in_transaction(conn: &Connection) -> Result<()> {
                         ELSE artistsort END),
                MAX(year),
                MAX(genre),
-               COUNT(*),
-               COALESCE(SUM(duration_ms), 0),
+               COUNT(*) FILTER (WHERE hidden = 0),
+               COALESCE(SUM(duration_ms) FILTER (WHERE hidden = 0), 0),
                MIN(dir)
         FROM tracks WHERE missing = 0
         GROUP BY 1

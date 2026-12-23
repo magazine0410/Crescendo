@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Base permissions every window needs: core:default without event emit (only Rust sends events; a webview that could emit would forge player:state for the main window and plugins), and closing itself. Application commands are granted per window in main.json and about.json — the cover window gets none.",
+  "description": "Base permissions every window needs: core:default without event emit (only Rust sends events; a webview that could emit would forge player:state for the main window and plugins), and closing itself. Application commands are granted per window in main.json, about.json and folders.json — the cover window gets none.",
   "windows": [
     "main",
     "cover",
-    "about"
+    "about",
+    "folders"
   ],
   "permissions": [
     "core:app:default",

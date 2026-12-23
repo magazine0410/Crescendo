@@ -11,7 +11,9 @@ import type {
   BrowseValuesResult,
   DirectoryStation,
   FacetFilter,
+  FolderTree,
   CollectionInfo,
+  LibraryFolder,
   PlaylistInfo,
   PlayContext,
   PluginInfo,
@@ -377,7 +379,7 @@ function build() {
       total += dur;
       tracks.push({
         id: id++,
-        path: `/mock/${artist}/${albumName}/${t + 1}.flac`,
+        path: `/mock/${a % 5 === 4 ? "Music 2" : "Music"}/${artist}/${albumName}/${t + 1}.flac`,
         title: jp ? `曲その${t + 1}（${albumName}）` : `Track ${t + 1} (${albumName})`,
         artist,
         album: albumName,
@@ -427,7 +429,52 @@ function build() {
   playlistTracks.set(2, tracks.slice(40, 54).map((t) => t.id));
 }
 
+let musicFolders = [
+  { id: 1, path: "/mock/Music" },
+  { id: 2, path: "/mock/Music 2" },
+];
+/** Ticks set against what a folder would inherit (backend `folder_rules`). */
+const hiddenRules = new Map<string, boolean>();
+
+const inFolder = (path: string, folder: string) =>
+  path === folder || path.startsWith(`${folder}/`);
+
+const parentFolder = (path: string) => path.slice(0, path.lastIndexOf("/"));
+
+function folderHidden(folder: string): boolean {
+  for (let at = folder; at; at = parentFolder(at)) {
+    const rule = hiddenRules.get(at);
+    if (rule !== undefined) return rule;
+  }
+  return false;
+}
+
+function setFolderHidden(folder: string, hidden: boolean) {
+  for (const rule of [...hiddenRules.keys()]) if (inFolder(rule, folder)) hiddenRules.delete(rule);
+  if (folderHidden(folder) !== hidden) hiddenRules.set(folder, hidden);
+}
+
+function musicFolder(id: unknown): { id: number; path: string } {
+  const folder = musicFolders.find((f) => f.id === id);
+  if (!folder) throw new Error("that folder is no longer one of the music folders");
+  return folder;
+}
+
+/** A music folder and the folders in it, each parent before its contents. */
+function foldersIn(root: string): string[] {
+  const found = new Set([root]);
+  for (const track of tracks) {
+    if (!inFolder(track.path, root)) continue;
+    for (let at = parentFolder(track.path); at !== root; at = parentFolder(at)) found.add(at);
+  }
+  const key = (path: string) => path.replaceAll("/", "\u0000");
+  return [...found].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+}
+
+const inLibrary = (t: Track) => !folderHidden(parentFolder(t.path));
+
 function matches(t: Track, query: string | null | undefined): boolean {
+  if (!inLibrary(t)) return false;
   if (!query || !query.trim()) return true;
   const q = query.toLowerCase();
   return [
@@ -615,7 +662,8 @@ function resolveContext(raw: unknown): number[] {
   ) {
     throw { kind: "stale_projection", current_revision: projectionRevision };
   }
-  if (ctx.type === "album") return tracks.filter((t) => t.album_id === ctx.id).map((t) => t.id);
+  if (ctx.type === "album")
+    return tracks.filter((t) => t.album_id === ctx.id && inLibrary(t)).map((t) => t.id);
   return tracks
     .filter((t) => trackListMatch(t, { query: ctx.query, filters: ctx.filters }))
     .map((t) => t.id);
@@ -700,13 +748,53 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown>): P
   build();
   const query = args.query as string | null | undefined;
   switch (cmd) {
-    case "library_stats":
+    case "library_stats": {
+      const shown = tracks.filter(inLibrary);
       return {
-        tracks: tracks.length,
-        albums: albums.length,
-        total_duration_ms: tracks.reduce((s, t) => s + t.duration_ms, 0),
-        formats: { FLAC: tracks.length },
+        tracks: shown.length,
+        albums: new Set(shown.map((t) => t.album_id)).size,
+        total_duration_ms: shown.reduce((s, t) => s + t.duration_ms, 0),
+        formats: { FLAC: shown.length },
       } as T;
+    }
+    case "library_folders":
+      return musicFolders.map((folder) => {
+        const hidden = folderHidden(folder.path);
+        const mixed = foldersIn(folder.path).some((inside) => folderHidden(inside) !== hidden);
+        return { ...folder, state: mixed ? "mixed" : hidden ? "hidden" : "shown" };
+      }) as LibraryFolder[] as T;
+    case "library_folder_add": {
+      // No folder chooser here: bring back a removed one.
+      const path = ["/mock/Music", "/mock/Music 2"].find(
+        (folder) => !musicFolders.some((f) => f.path === folder),
+      );
+      if (!path) throw new Error("Open Crescendo's desktop app to add other folders.");
+      musicFolders = [...musicFolders, { id: Date.now(), path }];
+      setFolderHidden(path, false);
+      return undefined as T;
+    }
+    case "library_folder_remove": {
+      const { id, path } = musicFolder(args.id);
+      musicFolders = musicFolders.filter((f) => f.id !== id);
+      setFolderHidden(path, true);
+      return undefined as T;
+    }
+    case "library_folder_set_shown": {
+      const { path } = musicFolder(args.id);
+      setFolderHidden(args.folder ? `${path}/${args.folder}` : path, !args.shown);
+      return undefined as T;
+    }
+    case "library_folder_tree": {
+      const { path } = musicFolder(args.id);
+      return {
+        path,
+        folders: foldersIn(path).map((folder) => ({
+          name: folder.slice(folder.lastIndexOf("/") + 1),
+          depth: folder.split("/").length - path.split("/").length,
+          shown: !folderHidden(folder),
+        })),
+      } as FolderTree as T;
+    }
     case "browse_values": {
       const mode = args.mode as WireMode;
       // Unresolvable custom tag → empty list (mirrors the backend).
@@ -747,7 +835,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown>): P
       return albums.filter((a) => ids.has(a.id)) as T;
     }
     case "album_tracks":
-      return tracks.filter((t) => t.album_id === (args.albumId as number)) as T;
+      return tracks.filter((t) => t.album_id === (args.albumId as number) && inLibrary(t)) as T;
     case "track_count":
       requireProjection(args);
       return tracks.filter((t) => trackListMatch(t, args)).length as T;
@@ -759,7 +847,9 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown>): P
       return filtered.slice(offset, offset + limit) as T;
     }
     case "album_by_id":
-      return (albums.find((a) => a.id === (args.albumId as number)) ?? null) as T;
+      return (albums.find(
+        (a) => a.id === args.albumId && tracks.some((t) => t.album_id === a.id && inLibrary(t)),
+      ) ?? null) as T;
     case "track_groups": {
       requireProjection(args);
       const filtered = tracks.filter((t) => trackListMatch(t, args)).sort(viewSort(args));

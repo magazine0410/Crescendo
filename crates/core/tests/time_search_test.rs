@@ -112,7 +112,7 @@ fn a_scan_fills_in_the_date_added_and_keeps_it() {
     let db = Db::open(&home.path().join("t.db")).unwrap();
     let run = || {
         let opts = ScanOptions {
-            root: music.clone(),
+            roots: vec![music.clone()],
             threads: 1,
             full: false,
         };

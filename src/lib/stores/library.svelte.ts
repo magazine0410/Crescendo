@@ -525,9 +525,13 @@ class LibraryStore {
 
   async refresh() {
     this.stats = await call<LibraryStats>("library_stats");
-    await this.loadAllValues();
+    await Promise.all(this.liveFacets().map((facet) => this.reloadFacet(facet)));
     await this.loadAlbums();
-    if (this.selectedAlbum) await this.selectAlbum(this.selectedAlbum);
+    const open = this.selectedAlbum;
+    if (!open) return;
+    // Null when its songs are all gone or hidden, which closes it.
+    const album = await call<Album | null>("album_by_id", { albumId: open.id });
+    if (this.selectedAlbum?.id === open.id) await this.selectAlbum(album);
   }
 
   /** Expand or collapse a category. Its selection stays either way; only the
@@ -584,25 +588,25 @@ class LibraryStore {
     // may reveal the playing track. Resetting after loadValues() (a GROUP BY
     // over the library) used to land later and throw that reveal away.
     this.resetScroll();
-    await Promise.all(
-      this.liveFacets().map(async (facet) => {
-        const current = await this.loadValues(facet);
-        // Drop the parts of the selection the new search filtered away. Only
-        // `values` from this search can say that; a failed or superseded load
-        // cannot.
-        if (!current || facet.selectedValues.length === 0) return;
-        const still = facet.selectedValues.filter((v) =>
-          facet.values.some(({ value }) => value === v),
-        );
-        if (still.length === facet.selectedValues.length) return;
-        facet.selectedValues = still;
-        if (still.length === 0) {
-          this.selectedAlbum = null;
-          this.albumTracks = [];
-        }
-      }),
-    );
+    await Promise.all(this.liveFacets().map((facet) => this.reloadFacet(facet)));
     await this.loadAlbums();
+  }
+
+  /** Load a category's values and drop the parts of its selection that a new
+      search, a scan or a hidden folder took away. Only values that just
+      loaded can say that; a failed or superseded load cannot. */
+  private async reloadFacet(facet: Facet) {
+    const current = await this.loadValues(facet);
+    if (!current || facet.selectedValues.length === 0) return;
+    const still = facet.selectedValues.filter((v) =>
+      facet.values.some(({ value }) => value === v),
+    );
+    if (still.length === facet.selectedValues.length) return;
+    facet.selectedValues = still;
+    if (still.length === 0) {
+      this.selectedAlbum = null;
+      this.albumTracks = [];
+    }
   }
 
   /** Forget the saved viewport offsets (see `wallScroll` / `trackScroll`). */

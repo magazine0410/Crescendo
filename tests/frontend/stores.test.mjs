@@ -512,7 +512,7 @@ test("clearing filters empties every category and reloads the albums once", asyn
   assert.equal(albums.length, 1, "nothing to clear, nothing reloaded");
 });
 
-const progress = (fields = {}) => ({ scanned: 1, added: 0, updated: 0, removed: 0, errors: 0, current_path: "", done: false, cancelled: false, ...fields });
+const progress = (fields = {}) => ({ scanned: 1, added: 0, updated: 0, removed: 0, errors: 0, current_path: "", done: false, cancelled: false, expected: 0, ...fields });
 
 test("a scan moves through its phases from one state value", async () => {
   const start = deferred();
@@ -577,4 +577,33 @@ test("a reload finds a scan that is still running", async () => {
   await library.init();
   assert.equal(library.scan.phase, "running");
   assert.equal(library.scanning, true);
+});
+
+test("a refresh lets go of a selection and an open album that were hidden", async () => {
+  let hidden = false;
+  const library = await store("library", async (command, args) => {
+    if (command === "library_stats") return { tracks: 1, albums: 1, total_duration_ms: 0, formats: {} };
+    if (command === "browse_values") return {
+      projection_revision: 0,
+      values: hidden ? [] : [{ value: "Moby", count: 1, sort_value: null }],
+    };
+    if (command === "browse_albums") return [];
+    if (command === "album_by_id") return hidden ? null : { id: args.albumId };
+    if (command === "album_tracks") return [{ id: 1 }];
+  });
+  const artist = library.facet("artist");
+  artist.expanded = true;
+  artist.selectedValues = ["Moby"];
+  library.selectedAlbum = { id: 7 };
+
+  await library.refresh();
+  assert.deepEqual([...artist.selectedValues], ["Moby"]);
+  assert.equal(library.selectedAlbum.id, 7);
+  assert.equal(library.albumTracks.length, 1);
+
+  hidden = true;
+  await library.refresh();
+  assert.deepEqual([...artist.selectedValues], []);
+  assert.equal(library.selectedAlbum, null);
+  assert.equal(library.albumTracks.length, 0);
 });

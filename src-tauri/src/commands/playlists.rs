@@ -314,13 +314,12 @@ pub async fn playlist_export(
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let mut dialog = app.dialog().file();
-    // Start in the music folder: songs below the saved file get relative paths.
+    // Start in a music folder: songs below the saved file get relative paths.
     if let Some(dir) = db
-        .prefs_get("library_path")
-        .ok()
-        .flatten()
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_dir())
+        .library_folder_paths()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|dir| dir.is_dir())
     {
         dialog = dialog.set_directory(dir);
     }

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "folders-window",
+  "description": "The music folder window, opened from Settings > Library: read one music folder's subfolders, and choose which of them the Library shows.",
+  "windows": [
+    "folders"
+  ],
+  "permissions": [
+    "allow-library-folder-tree",
+    "allow-library-folder-set-shown"
+  ]
+}

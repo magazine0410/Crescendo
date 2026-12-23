@@ -173,7 +173,7 @@ fn a_scan_indexes_them_with_their_covers_and_lyrics() {
     }
     let db = Db::open(&dir.path().join("t.db")).unwrap();
     let opts = ScanOptions {
-        root: music,
+        roots: vec![music],
         threads: 1,
         full: false,
     };

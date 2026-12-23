@@ -27,7 +27,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("crescendo-art", art_protocol::handle)
         .setup(|app| {
             let db = Arc::new(Db::open(&state::db_path())?);
-            commands::library::ensure_library_path(&db);
+            commands::library::ensure_library_folder(&db);
             // Reconcile edits made while closed before a startup scan can
             // mistake a renamed file for a new track.
             match crescendo_core::forte::refresh_pending(
@@ -197,6 +197,12 @@ pub fn run() {
             commands::library::scan_start,
             commands::library::scan_cancel,
             commands::library::scan_running,
+            commands::folders::library_folders,
+            commands::folders::library_folder_add,
+            commands::folders::library_folder_remove,
+            commands::folders::library_folder_set_shown,
+            commands::folders::library_folder_tree,
+            commands::folders::open_folders_window,
             commands::forte::tag_edit_open,
             commands::library::library_stats,
             commands::library::browse_values,

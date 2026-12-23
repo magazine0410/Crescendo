@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     let result = scan(
         &db,
         &ScanOptions {
-            root,
+            roots: vec![root],
             threads: 4,
             full,
         },

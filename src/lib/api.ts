@@ -137,6 +137,35 @@ export interface ScanProgress {
   current_path: string;
   done: boolean;
   cancelled: boolean;
+  /** Files the library already held in the scanned folders; 0 on a first
+      scan. */
+  expected: number;
+}
+
+/** How much of a music folder the Library shows; "mixed" when some of the
+    folders in it are ticked and some are not. */
+export type FolderState = "shown" | "hidden" | "mixed";
+
+/** One of the folders a scan reads. */
+export interface LibraryFolder {
+  id: number;
+  path: string;
+  state: FolderState;
+}
+
+/** A folder in a {@link FolderTree}; `shown` is its own tick. */
+export interface FolderNode {
+  name: string;
+  /** 0 for the music folder itself. */
+  depth: number;
+  shown: boolean;
+}
+
+/** A music folder with the folders in it that hold songs, each parent right
+    before its contents. */
+export interface FolderTree {
+  path: string;
+  folders: FolderNode[];
 }
 
 export type PluginKind = "declarative" | "wasm";

@@ -11,6 +11,7 @@
   import { ui } from "$lib/stores/ui.svelte";
   import { call, isTauri } from "$lib/api";
   import { formatLongDuration } from "$lib/format";
+  import MusicFolders from "./MusicFolders.svelte";
   import ListenBrainzSettings from "./ListenBrainzSettings.svelte";
   import DiscogsSettings from "./DiscogsSettings.svelte";
   import SongHistory from "./SongHistory.svelte";
@@ -133,13 +134,6 @@
     if (prefs.values.font_family) prefs.set("font_family", "");
     for (const c of THEME_COLORS) if (prefs.values[c.pref]) prefs.set(c.pref, "");
     applyAppearance(prefs.values);
-  }
-
-  async function browseLibrary() {
-    if (!isTauri) return;
-    const { open: openDialog } = await import("@tauri-apps/plugin-dialog");
-    const dir = await openDialog({ directory: true });
-    if (typeof dir === "string") await prefs.set("library_path", dir);
   }
 
   async function openAbout() {
@@ -343,20 +337,11 @@
         role="tabpanel"
         aria-labelledby="settings-tab-library"
       >
-        <label for="libpath">Music folder</label>
-        <div class="pathrow">
-          <input
-            id="libpath"
-            type="text"
-            value={prefs.values.library_path}
-            onchange={(e) => prefs.set("library_path", e.currentTarget.value)}
-          />
-          <button class="btn" onclick={browseLibrary}>Browse…</button>
-        </div>
+        <MusicFolders />
 
         {#if library.scanning}
           {@const scanned = library.scanProgressNow?.scanned ?? 0}
-          {@const total = library.stats?.tracks ?? 0}
+          {@const total = library.scanProgressNow?.expected ?? 0}
           {@const pct = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : null}
           <div class="scanprogress">
             <div class="track" class:indeterminate={pct === null}>
@@ -759,13 +744,6 @@
     gap: 8px;
     color: var(--txt);
     font-size: 12px;
-  }
-  .pathrow {
-    display: flex;
-    gap: 8px;
-  }
-  .pathrow input {
-    flex: 1;
   }
   .btn {
     border: 1px solid var(--border);

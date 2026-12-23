@@ -34,7 +34,6 @@ export const SEARCH_FAVORITES_MAX = 100;
 
 /** Keys mirrored into the backend `prefs` table. */
 export interface Prefs {
-  library_path: string;
   /** Ask the profile sites and ListenBrainz about the playing track's
       artists (Now Playing). Off keeps that tab to local tags. */
   artist_info_online: boolean;
@@ -118,9 +117,6 @@ export interface Prefs {
 }
 
 const DEFAULTS: Prefs = {
-  // The backend saves a folder at startup (see ensure_library_path), so this
-  // shows only until prefs load.
-  library_path: "",
   artist_info_online: true,
   history_time_format: "absolute",
   lyrics_online: true,
@@ -206,7 +202,6 @@ class PrefsStore {
     }
     const raw = await call<Record<string, string>>("prefs_get_all");
     const v: Prefs = { ...DEFAULTS };
-    if (raw.library_path) v.library_path = raw.library_path;
     if (raw.artist_info_online) v.artist_info_online = raw.artist_info_online === "true";
     if (raw.history_time_format === "relative") v.history_time_format = "relative";
     if (raw.lyrics_online) v.lyrics_online = raw.lyrics_online === "true";

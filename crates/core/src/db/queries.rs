@@ -153,14 +153,16 @@ fn album_from_row(r: &Row) -> rusqlite::Result<Album> {
     })
 }
 
-/// WHERE fragment for live (non-missing) tracks plus an optional search filter.
+/// The tracks the Library shows: on disk, and in no folder unticked in
+/// Settings (see [`super::folders`]). The library-order index is partial on
+/// exactly this condition.
+const SHOWN: &str = "missing = 0 AND hidden = 0";
+
+/// WHERE fragment for the shown tracks plus an optional search filter.
 fn track_where(filter: Option<&SearchFilter>) -> (String, Vec<Value>) {
     match filter {
-        Some(f) => (
-            format!("missing = 0 AND ({})", f.where_sql),
-            f.params.clone(),
-        ),
-        None => ("missing = 0".into(), vec![]),
+        Some(f) => (format!("{SHOWN} AND ({})", f.where_sql), f.params.clone()),
+        None => (SHOWN.into(), vec![]),
     }
 }
 
@@ -446,14 +448,22 @@ impl Db {
     pub fn library_stats(&self) -> Result<LibraryStats> {
         self.with(|conn| {
             let (tracks, total_duration_ms) = conn.query_row(
-                "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0) FROM tracks WHERE missing = 0",
+                &format!(
+                    "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0) FROM tracks WHERE {SHOWN}"
+                ),
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            let albums = conn.query_row("SELECT COUNT(*) FROM albums", [], |r| r.get(0))?;
+            // An album whose songs are all hidden keeps its row, with a count of 0.
+            let albums = conn.query_row(
+                "SELECT COUNT(*) FROM albums WHERE track_count > 0",
+                [],
+                |r| r.get(0),
+            )?;
             let mut formats = std::collections::HashMap::new();
-            let mut stmt = conn
-                .prepare("SELECT format, COUNT(*) FROM tracks WHERE missing = 0 GROUP BY format")?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT format, COUNT(*) FROM tracks WHERE {SHOWN} GROUP BY format"
+            ))?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
             for row in rows {
                 let (k, v) = row?;
@@ -562,7 +572,7 @@ impl Db {
     pub fn album_tracks(&self, album_id: i64) -> Result<Vec<Track>> {
         self.with(|conn| {
             let sql = format!(
-                "SELECT {TRACK_COLS} FROM tracks WHERE album_id = ?1 AND missing = 0 \
+                "SELECT {TRACK_COLS} FROM tracks WHERE album_id = ?1 AND {SHOWN} \
                  ORDER BY disc_no, track_no, path"
             );
             let mut stmt = conn.prepare(&sql)?;
@@ -781,11 +791,11 @@ impl Db {
     /// through bounded pages only.
     pub fn plugin_library_count(&self) -> Result<i64> {
         self.with(|conn| {
-            Ok(
-                conn.query_row("SELECT COUNT(*) FROM tracks WHERE missing = 0", [], |row| {
-                    row.get(0)
-                })?,
-            )
+            Ok(conn.query_row(
+                &format!("SELECT COUNT(*) FROM tracks WHERE {SHOWN}"),
+                [],
+                |row| row.get(0),
+            )?)
         })
     }
 
@@ -800,15 +810,16 @@ impl Db {
         include_paths: bool,
     ) -> Result<PluginLibraryPage> {
         self.with(|conn| {
-            let total: i64 =
-                conn.query_row("SELECT COUNT(*) FROM tracks WHERE missing = 0", [], |row| {
-                    row.get(0)
-                })?;
+            let total: i64 = conn.query_row(
+                &format!("SELECT COUNT(*) FROM tracks WHERE {SHOWN}"),
+                [],
+                |row| row.get(0),
+            )?;
             let path_column = if include_paths { "path" } else { "NULL" };
             let mut stmt = conn.prepare(&format!(
                 "SELECT id, title, artist, album, albumartist, genre, grouping, \
                  duration_ms, year, track_no, disc_no, {path_column}
-                 FROM tracks WHERE missing = 0 ORDER BY id LIMIT ?1 OFFSET ?2"
+                 FROM tracks WHERE {SHOWN} ORDER BY id LIMIT ?1 OFFSET ?2"
             ))?;
             let rows = stmt.query_map(rusqlite::params![limit, offset], |row| {
                 Ok(PluginLibraryTrack {
@@ -953,12 +964,14 @@ impl Db {
         })
     }
 
+    /// An album the Library shows; `None` once every song on it is hidden.
     pub fn album_by_id(&self, id: i64) -> Result<Option<Album>> {
         self.with(|conn| {
             Ok(conn
                 .query_row(
                     "SELECT id, album, albumartist, albumartist_sort, year, genre, \
-                            track_count, total_duration_ms FROM albums WHERE id = ?1",
+                            track_count, total_duration_ms FROM albums \
+                     WHERE id = ?1 AND track_count > 0",
                     [id],
                     album_from_row,
                 )
@@ -996,8 +1009,10 @@ impl Db {
             PlayContext::Album { id } => self.with(|conn| {
                 collect_ids(
                     conn,
-                    "SELECT id FROM tracks WHERE album_id = ?1 AND missing = 0 \
-                     ORDER BY disc_no, track_no, path",
+                    &format!(
+                        "SELECT id FROM tracks WHERE album_id = ?1 AND {SHOWN} \
+                         ORDER BY disc_no, track_no, path"
+                    ),
                     vec![Value::from(*id)],
                 )
             }),
@@ -1085,8 +1100,10 @@ impl Db {
             PlayContext::Album { id } => self.with(|conn| {
                 collect_paths(
                     conn,
-                    "SELECT path FROM tracks WHERE album_id = ?1 AND missing = 0 \
-                     ORDER BY disc_no, track_no, path LIMIT ?2",
+                    &format!(
+                        "SELECT path FROM tracks WHERE album_id = ?1 AND {SHOWN} \
+                         ORDER BY disc_no, track_no, path LIMIT ?2"
+                    ),
                     vec![Value::from(*id), Value::from(limit as i64)],
                 )
             }),

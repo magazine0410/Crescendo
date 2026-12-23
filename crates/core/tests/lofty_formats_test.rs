@@ -184,7 +184,7 @@ fn a_scan_indexes_them_with_their_covers_and_lyrics() {
     tagged_copies(&music);
     let db = Db::open(&dir.path().join("t.db")).unwrap();
     let opts = ScanOptions {
-        root: music,
+        roots: vec![music],
         threads: 1,
         full: false,
     };
@@ -283,7 +283,7 @@ fn a_malformed_ape_item_name_costs_only_that_item() {
 
     let db = Db::open(&dir.path().join("t.db")).unwrap();
     let opts = ScanOptions {
-        root: dir.path().to_path_buf(),
+        roots: vec![dir.path().to_path_buf()],
         threads: 1,
         full: false,
     };

@@ -149,7 +149,8 @@ pub(crate) fn upsert_row(
 }
 
 pub struct ScanOptions {
-    pub root: PathBuf,
+    /// The music folders to walk, none of them inside another.
+    pub roots: Vec<PathBuf>,
     /// Tag-reader threads. ~4 suits a spinning HDD; more only helps on SSDs.
     pub threads: usize,
     /// true = re-read tags for every file even if mtime/size unchanged.
@@ -179,6 +180,8 @@ struct Counters<'a> {
     added: &'a AtomicU64,
     updated: &'a AtomicU64,
     errors: &'a AtomicU64,
+    /// See [`ScanProgress::expected`].
+    expected: u64,
 }
 
 impl Counters<'_> {
@@ -194,6 +197,7 @@ impl Counters<'_> {
             current_path,
             done,
             cancelled: false,
+            expected: self.expected,
         }
     }
 }
@@ -201,30 +205,35 @@ impl Counters<'_> {
 /// Run a scan. `progress` is called from the writer thread every few hundred
 /// files and once at the end with `done = true`.
 ///
-/// The scan stops with an error if the root is unreachable or holds no audio
-/// files while the library holds some. On a network share (an unmounted NAS, a
-/// share that dropped) the walk would otherwise find nothing and the sweep at
-/// the end would mark every track `missing = 1` — which reads as an empty
-/// library, because all views filter on `missing = 0`.
+/// Every folder is scanned on its own, so one that cannot be read leaves its
+/// tracks as they were and does not keep the others from being scanned; the
+/// scan then ends with an error that names it. That covers a folder that is
+/// unreachable, and one that holds no audio files while the library has some
+/// from it. On a network share (an unmounted NAS, a share that dropped) the
+/// walk would otherwise find nothing and the sweep at the end would mark every
+/// track `missing = 1` — which reads as an empty library, because all views
+/// filter on `missing = 0`.
 pub fn scan(
     db: &Db,
     opts: &ScanOptions,
     progress: &(dyn Fn(ScanProgress) + Sync),
     cancel: &AtomicBool,
 ) -> Result<ScanProgress> {
-    if !opts.root.is_dir() {
-        anyhow::bail!(
-            "music folder not found: {} (if it is on a network drive, mount it and try again)",
-            opts.root.display()
-        );
+    if opts.roots.is_empty() {
+        anyhow::bail!("no music folder is set; add one in Settings > Library");
     }
-
     let conn = db.side_connection()?;
 
-    // Only this root's paths can be declared missing by this walk. Playlist
-    // imports and other roots are not evidence of a missing file here.
-    let scan_root = std::path::absolute(&opts.root)?;
-    let mut known = HashMap::new();
+    // Only a folder's own paths can be declared missing by its walk. Playlist
+    // imports and other folders are not evidence of a missing file there.
+    let scan_roots = opts
+        .roots
+        .iter()
+        .map(std::path::absolute)
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut known: Vec<HashMap<String, KnownFile>> =
+        scan_roots.iter().map(|_| HashMap::new()).collect();
+    let mut expected = 0u64;
     {
         let mut stmt =
             conn.prepare("SELECT path, mtime, size, missing, added_at IS NOT NULL FROM tracks")?;
@@ -240,9 +249,14 @@ pub fn scan(
             ))
         })?;
         for row in rows {
-            let (path, ms) = row?;
-            if std::path::absolute(&path)?.starts_with(&scan_root) {
-                known.insert(path, ms);
+            let (path, file) = row?;
+            let absolute = std::path::absolute(&path)?;
+            if let Some(i) = scan_roots
+                .iter()
+                .position(|root| absolute.starts_with(root))
+            {
+                expected += u64::from(!file.missing);
+                known[i].insert(path, file);
             }
         }
     }
@@ -256,14 +270,67 @@ pub fn scan(
         added: &added,
         updated: &updated,
         errors: &errors,
+        expected,
     };
+
+    let mut removed = 0u64;
+    let mut problems = Vec::new();
+    for (root, known) in opts.roots.iter().zip(known) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match scan_root(&conn, root, known, opts, counters, progress, cancel)? {
+            Ok(gone) => removed += gone,
+            Err(problem) => problems.push(problem),
+        }
+    }
+
+    // Also after a problem: files read successfully may already have been
+    // upserted in batches, and their album membership has to be consistent.
+    albums::rebuild(&conn)?;
+
+    if !problems.is_empty() {
+        let others = if problems.len() < opts.roots.len() {
+            ". The other music folders were scanned."
+        } else {
+            ""
+        };
+        anyhow::bail!("{}{others}", problems.join("; "));
+    }
+
+    let mut result = counters.snapshot(String::new(), true);
+    result.removed = removed;
+    result.cancelled = cancel.load(Ordering::Relaxed);
+    progress(result.clone());
+    Ok(result)
+}
+
+/// Scan one music folder and return how many of its tracks are gone. The
+/// inner error is a problem with this folder alone; the outer one ends the
+/// scan.
+fn scan_root(
+    conn: &rusqlite::Connection,
+    root: &Path,
+    known: HashMap<String, KnownFile>,
+    opts: &ScanOptions,
+    counters: Counters,
+    progress: &(dyn Fn(ScanProgress) + Sync),
+    cancel: &AtomicBool,
+) -> Result<std::result::Result<u64, String>> {
+    if !root.is_dir() {
+        return Ok(Err(format!(
+            "music folder not found: {} (if it is on a network drive, mount it and try again)",
+            root.display()
+        )));
+    }
+    let scanned_before = counters.scanned.load(Ordering::Relaxed);
     let (job_tx, job_rx) = bounded::<FileJob>(1024);
     let (write_tx, write_rx) = bounded::<WriteJob>(1024);
 
     let walk_result = std::thread::scope(|scope| -> Result<WalkResult> {
         // Walker
         let walker = scope.spawn({
-            let root = opts.root.clone();
+            let root = root.to_path_buf();
             let full = opts.full;
             move || walk(root, full, known, job_tx, counters, progress, cancel)
         });
@@ -286,52 +353,43 @@ pub fn scan(
         drop(write_tx);
 
         // Writer (this thread)
-        write_loop(&conn, write_rx, counters, progress)?;
+        write_loop(conn, write_rx, counters, progress)?;
 
         Ok(walker.join().expect("walker thread panicked"))
     })?;
-    backfill_added(&conn, &walk_result.backfill)?;
+    backfill_added(conn, &walk_result.backfill)?;
 
     if let Some(error) = walk_result.error {
-        // Successfully read files may already have been upserted in batches.
-        // Keep their album membership consistent, but never infer absence from
-        // a partial traversal (including a single failed metadata read).
-        albums::rebuild(&conn)?;
-        anyhow::bail!("scan incomplete; missing-file cleanup skipped: {error}");
+        // Never infer absence from a partial traversal (including a single
+        // failed metadata read).
+        return Ok(Err(format!(
+            "scan incomplete; missing-file cleanup skipped: {error}"
+        )));
     }
     let leftover = walk_result.leftover;
+    if cancel.load(Ordering::Relaxed) || leftover.is_empty() {
+        return Ok(Ok(0));
+    }
 
     // A root that is present but empty gets the same treatment as a missing
     // one: an empty mount point is what a failed mount looks like.
-    let seen = scanned.load(Ordering::Relaxed);
-    if !cancel.load(Ordering::Relaxed) && seen == 0 && !leftover.is_empty() {
-        anyhow::bail!(
-            "music folder {} holds no audio files, but the library holds {}; \
-             the library was left unchanged",
-            opts.root.display(),
+    if counters.scanned.load(Ordering::Relaxed) == scanned_before {
+        return Ok(Err(format!(
+            "music folder {} holds no audio files, but the library holds {} from it; \
+             they were left unchanged",
+            root.display(),
             leftover.len()
-        );
+        )));
     }
 
     // Anything left in `known` was not seen on disk.
-    let mut removed = 0u64;
-    if !cancel.load(Ordering::Relaxed) && !leftover.is_empty() {
-        let mut mark = conn.prepare("UPDATE tracks SET missing = 1 WHERE path = ?1")?;
-        conn.execute_batch("BEGIN IMMEDIATE")?;
-        for path in leftover.keys() {
-            mark.execute([path])?;
-            removed += 1;
-        }
-        conn.execute_batch("COMMIT")?;
+    let mut mark = conn.prepare("UPDATE tracks SET missing = 1 WHERE path = ?1")?;
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    for path in leftover.keys() {
+        mark.execute([path])?;
     }
-
-    albums::rebuild(&conn)?;
-
-    let mut result = counters.snapshot(String::new(), true);
-    result.removed = removed;
-    result.cancelled = cancel.load(Ordering::Relaxed);
-    progress(result.clone());
-    Ok(result)
+    conn.execute_batch("COMMIT")?;
+    Ok(Ok(leftover.len() as u64))
 }
 
 /// Set `added_at` on rows that predate the column, in batches that leave the
@@ -570,6 +628,7 @@ mod tests {
             added: &c[1],
             updated: &c[2],
             errors: &c[3],
+            expected: 0,
         }
     }
 

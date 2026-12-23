@@ -276,7 +276,7 @@ per call unless the user approved it for this exact package:
 
 | Permission | Interface | Notes |
 | --- | --- | --- |
-| `library.read` | `crescendo:host/library` | Windowed pages, at most 2000 rows. |
+| `library.read` | `crescendo:host/library` | Windowed pages, at most 2000 rows. Leaves out songs in folders unticked in Settings. |
 | `library.paths` | same | Adds `path`; requires `library.read`. |
 | `player.read` | `crescendo:host/player` | `get-state` only. |
 | `player.control` | same | Transport, volume, and queue append. |
